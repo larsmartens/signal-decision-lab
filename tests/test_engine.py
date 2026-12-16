@@ -33,6 +33,10 @@ class EligibilityTests(unittest.TestCase):
             "extraction_issues": {"issues": ("unsupported_condition",)},
             "not_actionable": {"statement_type": "negated"},
             "stop_missing": {"stop": None},
+            "expires_at_missing": {"expires_at": None},
+            "horizon_minutes_missing": {"horizon_minutes": None},
+            "direction_missing": {"side": "none"},
+            "trigger_missing": {"trigger": "none"},
             "asset_mismatch": {"asset": "ETHUSDT"},
             "timeframe_mismatch": {"timeframe_minutes": 240},
             "expired": {"horizon_minutes": 60},
@@ -47,8 +51,13 @@ class EligibilityTests(unittest.TestCase):
     def test_bracket_and_reward_risk_are_checked_at_the_decision_price(self):
         self.assertIn("invalid_bracket", decide(replace(SIGNAL, stop=105), bar()).reasons)
         self.assertIn("reward_risk_too_low", decide(SIGNAL, bar(120, open=119)).reasons)
+        self.assertIn("price_outside_bracket", decide(SIGNAL, bar(131, open=130)).reasons)
+        # Reward 24 against risk 16 is exactly the 1.5 minimum, which is allowed.
+        self.assertEqual(decide(SIGNAL, bar(106, open=105)).action, "enter_long")
 
     def test_policy_rejects_values_that_would_oversize_or_enable_shorts_implicitly(self):
-        for kwargs in ({"risk_fraction": 2}, {"fee_bps": -1}, {"allow_short": "yes"}):
+        for kwargs in ({"risk_fraction": 2}, {"risk_fraction": 0}, {"min_model_confidence": True},
+                       {"initial_equity": float("nan")}, {"fee_bps": -1}, {"slippage_bps": 10_000},
+                       {"allow_short": "yes"}):
             with self.subTest(kwargs), self.assertRaises(ValueError):
                 Policy(**kwargs)

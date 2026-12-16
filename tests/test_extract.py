@@ -83,10 +83,13 @@ class GroundingTests(unittest.TestCase):
     def test_numbers_and_quotes_must_match_their_role_and_source(self):
         signal, source = only_signal(COMPLETE)
         for change in ({"stop": 120, "target": 95}, {"trigger": "close_below"},
-                       {"evidence": (Evidence("s1", "Buy BTC at 99"),)}, {"source_id": "different-video"}):
+                       {"evidence": (Evidence("s1", "Buy BTC at 99"),)}, {"source_id": "different-video"},
+                       {"evidence": (Evidence("missing", COMPLETE),)},
+                       {"evidence": (Evidence("s1", COMPLETE.replace("Buy BTC", "Buy  BTC")),)}):
             with self.subTest(change), self.assertRaises(ValueError):
                 validate_grounding(replace(signal, **change), source)
         unstated, source = only_signal(COMPLETE.replace(" stop at 95;", ""))
+        self.assertIn("missing_stop", unstated.issues)
         with self.assertRaises(ValueError):
             validate_grounding(replace(unstated, stop=95), source)
 
@@ -110,9 +113,11 @@ class GroundingTests(unittest.TestCase):
         [backdated] = extract_rules(source, extracted_at=PUBLISHED)
         self.assertEqual(backdated.available_at, AVAILABLE)
         [late] = extract_rules(source, extracted_at=AVAILABLE + timedelta(hours=1))
+        self.assertEqual((late.available_at, late.extracted_at), (AVAILABLE + timedelta(hours=1),) * 2)
         reviewed = review_signal(late, source, reviewed_at=AVAILABLE + timedelta(hours=2))
         self.assertEqual(reviewed.expires_at, PUBLISHED + timedelta(hours=4))
-        self.assertEqual(reviewed.available_at, AVAILABLE + timedelta(hours=2))
+        self.assertEqual((reviewed.available_at, reviewed.extracted_at),
+                         (AVAILABLE + timedelta(hours=2), AVAILABLE + timedelta(hours=1)))
 
     def test_review_outside_the_source_window_or_with_shifted_expiry_is_rejected(self):
         signal, source = only_signal(COMPLETE)

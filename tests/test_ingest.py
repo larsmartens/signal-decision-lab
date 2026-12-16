@@ -44,7 +44,8 @@ class FileImportTests(unittest.TestCase):
         self.assertEqual([s.text for s in segments], ["Bitcoin is uncertain."])
 
     def test_corrupt_timing_rejects_the_whole_file(self):
-        for timing in ("00:xx.000 --> 00:04.000", "00:04.000 --> 00:03.000"):
+        for timing in ("00:xx.000 --> 00:04.000", "00:04.000 --> 00:03.000", "00:04.000 --> 00:04.000",
+                       "00:60.000 --> 01:02.000"):
             with self.subTest(timing), self.assertRaises(ValueError):
                 parse_captions("WEBVTT\n\n" + GOOD_CUE + "\n" + timing + "\nDo not enter Bitcoin.\n")
 
@@ -75,6 +76,7 @@ class CanonicalTranscriptTests(unittest.TestCase):
             "available before published": {"available_at": "2026-11-13T09:59:00Z"},
             "naive timestamp": {"published_at": "2026-11-13T10:00:00"},
             "unknown field": {"injected_reviewed": True},
+            "unknown segment field": {"segments": [{**first, "reviewed": True}]},
         }
         for name, change in cases.items():
             with self.subTest(name), self.assertRaises(ValueError):
@@ -83,8 +85,10 @@ class CanonicalTranscriptTests(unittest.TestCase):
 
 class YoutubeBoundaryTests(unittest.TestCase):
     def test_only_https_youtube_watch_urls_are_accepted(self):
-        self.assertEqual(youtube_video_id("https://youtu.be/EdXslFg3u38"), "EdXslFg3u38")
-        for url in ("https://youtube.com.evil.invalid/watch?v=EdXslFg3u38", "http://youtube.com/watch?v=EdXslFg3u38"):
+        for url in ("https://youtu.be/EdXslFg3u38", "https://www.youtube.com/watch?v=EdXslFg3u38"):
+            self.assertEqual(youtube_video_id(url), "EdXslFg3u38")
+        for url in ("https://youtube.com.evil.invalid/watch?v=EdXslFg3u38", "http://youtube.com/watch?v=EdXslFg3u38",
+                    "https://youtu.be/../../private"):
             with self.subTest(url), self.assertRaises(ValueError):
                 youtube_video_id(url)
 

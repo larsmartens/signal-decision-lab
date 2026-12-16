@@ -18,6 +18,7 @@ QUESTIONS = {
                   "criteria": {"conditional": "An unfulfilled condition is required",
                                "current": "No future condition is required"}},
 }
+DELETE = object()
 STATE = {"passage": "If Bitcoin recovers 82,000, the long case returns; below 79,000 it is invalidated."}
 
 
@@ -77,12 +78,20 @@ class OpenRouterJevTests(StubTestCase):
         self.assertEqual(plan["request_bytes"], self.stub.requests[0]["bytes"])
 
     def test_invalid_or_oversized_requests_never_leave_the_process(self):
-        unsupported = deepcopy(QUESTIONS)
-        unsupported["subject"]["type"] = "noul"
+        def question(**changes):
+            changed = deepcopy(QUESTIONS)
+            changed["subject"].update(changes)
+            return changed
+
         for name, state, questions in (("non-finite number", {"price": float("nan")}, QUESTIONS),
                                        ("non-string key", {"nested": [{1: "bad"}]}, QUESTIONS),
+                                       ("state of another type", 12, QUESTIONS),
                                        ("no questions", STATE, {}),
-                                       ("non-choice question", STATE, unsupported)):
+                                       ("unnamed question", STATE, {"": QUESTIONS["subject"]}),
+                                       ("non-choice question", STATE, question(type="noul")),
+                                       ("blank instructions", STATE, question(instructions=" ")),
+                                       ("no choices", STATE, question(criteria={})),
+                                       ("blank choice description", STATE, question(criteria={"yes": ""}))):
             with self.subTest(name):
                 self.assert_failure(self.decide(state, questions), "invalid_request", sent=False)
         self.assertTrue(OpenRouterJevClient(endpoint=self.endpoint, max_input_bytes=1024).preflight("x" * 300, QUESTIONS))
@@ -96,7 +105,7 @@ class OpenRouterJevTests(StubTestCase):
             target = body
             for key in path[:-1]:
                 target = target[key]
-            if value is None:
+            if value is DELETE:
                 del target[path[-1]]
             else:
                 target[path[-1]] = value
@@ -107,11 +116,23 @@ class OpenRouterJevTests(StubTestCase):
             "other snapshot": changed(["model"], "typesafe/jev-1.14"),
             "other provider": changed(["provider"], "Another Provider"),
             "credential in request id": changed(["id"], f"gen-dec-{KEY}"),
-            "cost missing": changed(["usage", "cost"], None),
+            "cost missing": changed(["usage", "cost"], DELETE),
             "negative cost": changed(["usage", "cost"], -0.1),
+            "missing usage": changed(["usage"], None),
+            "boolean token count": changed(["usage", "input_tokens"], True),
+            "negative token count": changed(["usage", "output_tokens"], -1),
+            "malformed request id": changed(["id"], "bad\nidentifier"),
+            "unasked answer": changed(["answers", "unasked"], response()["answers"]["condition"]),
+            "not a Choice answer": changed(["answers", "subject", "type"], "noul"),
+            "unrequested label": changed(["answers", "subject", "probabilities"], {"bitcoin": .9, "other": .1, "third": 0}),
+            "selected choice is not the most likely": changed(["answers", "subject", "probabilities"],
+                                                              {"bitcoin": .1, "other": .9}),
+            "boolean probability": changed(["answers", "subject", "probabilities"], {"bitcoin": True, "other": 0}),
+            "confidence above one": changed(["answers", "subject", "confidence"], 1.1),
+            "not an object": b"[]",
             "unknown choice": changed(["answers", "subject", "choice"], "missing"),
             "probabilities do not sum to one": changed(["answers", "subject", "probabilities"], {"bitcoin": .9, "other": .2}),
-            "missing answer": changed(["answers", "condition"], None),
+            "missing answer": changed(["answers", "condition"], DELETE),
             "duplicate key": good.replace(b'"bitcoin": 0.9', b'"bitcoin": 0.9, "bitcoin": 0.9'),
             "reflected error": json.dumps({"error": {"message": KEY}}).encode(),
         }
@@ -151,6 +172,10 @@ class OpenRouterJevTests(StubTestCase):
                        {"endpoint": "http://openrouter.ai/api/alpha/decisions"},
                        {"endpoint": ENDPOINT + "?key=secret"},
                        {"endpoint": "https://user:password@openrouter.ai/api/alpha/decisions"},
-                       {"max_input_bytes": 262145}, {"api_key": "with\nnewline"}):
+                       {"endpoint": "http://user@127.0.0.1:1234/api/alpha/decisions"},
+                       {"endpoint": "http://127.0.0.1:bad/api/alpha/decisions"},
+                       {"timeout": True}, {"timeout": float("nan")}, {"timeout": 0},
+                       {"max_input_bytes": 0}, {"max_input_bytes": 262145}, {"max_response_bytes": 1.5},
+                       {"api_key": "with\nnewline"}):
             with self.subTest(kwargs), self.assertRaises(ValueError):
                 OpenRouterJevClient(**kwargs)

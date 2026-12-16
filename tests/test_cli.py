@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -42,6 +43,8 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(bundle["transcript"]["kind"], "synthetic")
         self.assertEqual(bundle["replay"]["trades"][0]["entry_time"], "2026-01-01T01:00:00Z")
         self.assertIn("SYNTHETIC SCENARIO", (self.output / "report.html").read_text())
+        manifest = json.loads((self.output / "manifest.json").read_text())
+        self.assertEqual(len(manifest["sha256_canonical_payload"]), 64)
 
     def test_extract_review_replay_round_trip_with_explicit_historical_times(self):
         extracted, reviewed, replayed = (self.output / name for name in ("extracted.json", "reviewed.json", "replay.json"))
@@ -55,6 +58,10 @@ class CommandTests(unittest.TestCase):
         code, stdout = self.cli("replay", "--signals", str(reviewed), "--bars", str(BARS), "--out", str(replayed),
                                 "--report", str(self.output / "report.html"), "--format", "json")
         self.assertEqual((code, json.loads(stdout)["entries"]), (0, 1))
+        saved = json.loads(replayed.read_text())
+        self.assertEqual(saved["replay"]["summary"]["entries"], 1)
+        self.assertEqual(saved["input_hashes"], {"signals": hashlib.sha256(reviewed.read_bytes()).hexdigest(),
+                                                 "bars": hashlib.sha256(BARS.read_bytes()).hexdigest()})
 
     def test_replay_rejects_a_signal_whose_numbers_are_not_in_its_quote(self):
         source = load_transcript(TRANSCRIPT)
@@ -64,6 +71,11 @@ class CommandTests(unittest.TestCase):
                            "--out", str(self.output / "bad.json"))
         self.assertEqual(code, 1)
         self.assertFalse((self.output / "bad.json").exists())
+
+    def test_no_arguments_lists_the_next_commands(self):
+        code, stdout = self.cli()
+        self.assertEqual(code, 0)
+        self.assertIn("python -m signal_lab demo", stdout)
 
     def test_unknown_flag_is_a_usage_error(self):
         code, stdout = self.cli("demo", "--judeg", "jev")
@@ -75,7 +87,9 @@ class CommandTests(unittest.TestCase):
         bundle = {"transcript": jsonable(source), "signals": jsonable(extract_rules(source))}
         bundle["signals"][0]["evidence"][0]["quote"] = "<script>window.PWNED=1</script>"
         render_report(bundle, self.output / "report.html")
-        self.assertNotIn("<script>window.PWNED=1</script>", (self.output / "report.html").read_text())
+        page = (self.output / "report.html").read_text()
+        self.assertIn("&lt;script&gt;window.PWNED=1&lt;/script&gt;", page)
+        self.assertNotIn("<script>window.PWNED=1</script>", page)
         with self.assertRaises(ValueError):
             render_report({"signals": [], "replay": {"summary": {"entries": "<img src=x onerror=alert(1)>"}}},
                           self.output / "malicious.html")

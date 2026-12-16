@@ -54,6 +54,9 @@ class LLMExtractionTests(StubTestCase):
             "invents a timeframe": [candidate(timeframe_minutes=240)],
             "boolean price": [candidate(level=True)],
             "malformed evidence": [candidate(evidence="evidence")],
+            "evidence of another type": [candidate(evidence=42)],
+            "evidence with extra fields": [candidate(evidence=[{"segment_id": "s1", "quote": TEXT, "reviewed": True}])],
+            "too many candidates": [candidate()] * 101,
         }
         for name, candidates in cases.items():
             with self.subTest(name), self.assertRaises(ValueError):
@@ -105,17 +108,22 @@ class LLMExtractionTests(StubTestCase):
         with self.assertRaises(ValueError) as error:
             LLMExtractor(self.stub.url + "/v1", "test", api_key=secret).extract(transcript(), extracted_at=T0)
         self.assertEqual([r["path"] for r in self.stub.requests], ["/v1/chat/completions"])
+        self.assertEqual(self.stub.requests[0]["headers"]["Authorization"], "Bearer " + secret)
         self.assertNotIn(secret, str(error.exception))
 
     def test_insecure_configuration_is_rejected_before_any_request(self):
-        for url in ("http://example.com/v1", "https://user:secret@example.com/v1", "https://example.com/v1?key=secret"):
+        for url in ("http://example.com/v1", "ftp://localhost/v1", "https://user:secret@example.com/v1",
+                    "https://example.com/v1?key=secret", "https://example.com/v1#secret"):
             with self.subTest(url), self.assertRaises(ValueError) as error:
                 LLMExtractor(url, "test")
             self.assertNotIn("secret", str(error.exception))
-        with self.assertRaises(ValueError):
-            LLMExtractor(self.stub.url + "/v1", "test", timeout=float("nan"))
-        with self.assertRaises(ValueError):
-            LLMExtractor(self.stub.url + "/v1", "test").extract(transcript(), chunk_size=2, overlap=2)
+        for timeout in (float("nan"), True, 0, 301):
+            with self.subTest(timeout=timeout), self.assertRaises(ValueError):
+                LLMExtractor(self.stub.url + "/v1", "test", timeout=timeout)
+        LLMExtractor(self.stub.url + "/v1", "test", timeout=300)  # the upper bound itself is allowed
+        for chunk_size in (True, 101):
+            with self.subTest(chunk_size=chunk_size), self.assertRaises(ValueError):
+                LLMExtractor(self.stub.url + "/v1", "test").extract(transcript(), chunk_size=chunk_size, overlap=0)
         self.assertEqual(self.stub.requests, [])
 
     def test_inference_time_sets_availability_but_never_renews_or_backdates(self):

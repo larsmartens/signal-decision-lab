@@ -87,7 +87,8 @@ class ClaimTests(unittest.TestCase):
         self.assertEqual((restored.timeframe.value, restored.timeframe.evidence), (None, ()))
 
     def test_stated_values_need_evidence_and_unknowns_need_none(self):
-        for value in ({"value": "82,000", "evidence": []}, {"value": None, "evidence": [{"segment_id": "s1", "quote": "x"}]}):
+        for value in ({"value": "82,000", "evidence": []}, {"value": None, "evidence": [{"segment_id": "s1", "quote": "x"}]},
+                      {"value": None, "evidence": [], "reviewed": True}):
             with self.subTest(value), self.assertRaises(ValueError):
                 GroundedField.from_dict(value)
 
@@ -98,7 +99,8 @@ class ClaimTests(unittest.TestCase):
             SemanticClaim.from_dict(data)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "claims.json"
-            path.write_text('{"schema_version":1,"schema_version":2,"selection_basis":"x","claims":[]}')
+            bundle = json.dumps({"schema_version": 1, "selection_basis": "x", "claims": [candidate().to_dict()]})
+            path.write_text(bundle.replace('"selection_basis": "x"', '"selection_basis": "x", "selection_basis": "x"'))
             with self.assertRaises(ValueError):
                 load_claims(path)
 
@@ -110,7 +112,10 @@ class ClaimTests(unittest.TestCase):
     def test_claims_that_do_not_match_their_source_are_rejected(self):
         for name, claim in (("invented quote", replace(candidate(), ticker=field("BTC", "s2", "This is a Bitcoin long."))),
                             ("reversed context", replace(candidate(), first_segment_id="s6", last_segment_id="s2")),
-                            ("written before capture", replace(candidate(), created_at=SOURCE.published_at))):
+                            ("written before capture", replace(candidate(), created_at=SOURCE.published_at)),
+                            ("other source", replace(candidate(), source_id="different-source")),
+                            ("unknown segment", replace(candidate(), last_segment_id="missing")),
+                            ("evidence outside the context", replace(candidate(), first_segment_id="s3"))):
             with self.subTest(name), self.assertRaises(ValueError):
                 prepare_state(claim, SOURCE)
         with self.assertRaises(ValueError):
@@ -120,7 +125,8 @@ class ClaimTests(unittest.TestCase):
         answers = provider_result(review_questions())["answers"]
         self.assertEqual(fidelity_verdict(answers)["verdict"], "model_supported")
         answers["subject"] = {"choice": "unsupported", "probabilities": {"faithful": .05, "unsupported": .9, "unclear": .05}}
-        self.assertEqual(fidelity_verdict(answers)["unsupported_fields"], ["subject"])
+        disagreed = fidelity_verdict(answers)
+        self.assertEqual((disagreed["verdict"], disagreed["unsupported_fields"]), ("model_disagreed", ["subject"]))
         answers["subject"] = {"choice": "faithful", "probabilities": {"faithful": .4, "unsupported": .3, "unclear": .3}}
         self.assertEqual(fidelity_verdict(answers)["verdict"], "uncertain")
         with self.assertRaises(ValueError):
@@ -135,7 +141,7 @@ class ReviewRunTests(StubTestCase):
         self.out = Path(directory.name) / "run"
 
     def run_review(self, client, claims=None, **kwargs):
-        return run_semantic_review(claims or [candidate()], {"context-source": SOURCE}, client, self.out,
+        return run_semantic_review(claims or [candidate()], {"context-source": SOURCE}, client, str(self.out),
                                    selection_basis="A synthetic passage.", clock=lambda: NOW, **kwargs)
 
     def test_runner_and_real_client_complete_over_http_and_publish_no_caption_text(self):
@@ -144,7 +150,7 @@ class ReviewRunTests(StubTestCase):
                          "answers": result["answers"], "usage": result["usage"]})
         client = OpenRouterJevClient("test-only-credential", endpoint=self.stub.url + "/api/alpha/decisions")
         summary = self.run_review(client)
-        self.assertEqual((summary["status"], summary["transport"]), ("complete", "loopback_test"))
+        self.assertEqual((summary["status"], summary["transport"], summary["http_attempts"]), ("complete", "loopback_test", 1))
         self.assertEqual(set(self.stub.requests[0]["body"]["questions"]), set(review_questions()))
         self.assertEqual(summary["results"][0]["assessment"]["verdict"], "model_supported")
         public = (self.out / "summary.json").read_text()
@@ -156,7 +162,13 @@ class ReviewRunTests(StubTestCase):
         self.run_review(client)
         resumed = self.run_review(client)
         self.assertEqual(client.calls, 1)
-        self.assertEqual((resumed["cached_receipts_this_invocation"], resumed["observed_cost_usd"]), (1, .001))
+        self.assertEqual((resumed["cached_receipts_this_invocation"], resumed["observed_cost_usd"], resumed["input_tokens"]),
+                         (1, .001, 1_000))
+
+    def test_production_transport_is_accepted(self):
+        client = Client()
+        client.endpoint = "https://openrouter.ai/api/alpha/decisions"
+        self.assertEqual(self.run_review(client)["transport"], "openrouter")
 
     def test_whole_batch_is_validated_before_the_first_paid_request(self):
         base = candidate()
@@ -207,8 +219,9 @@ class ReviewRunTests(StubTestCase):
         failure = {"ok": False, "answers": {}, "request_sent": True, "cost_known": False, "usage": None,
                    "error_code": "unavailable", "error": secret}
         forged = {**provider_result(review_questions()), "model": "wrong-model"}
+        unanswered = {**provider_result(review_questions()), "answers": {}}
         for name, response in (("reported failure", failure), ("exception", RuntimeError(secret)),
-                               ("forged success", forged)):
+                               ("forged success", forged), ("success without answers", unanswered)):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 self.out = Path(directory)
                 client = Client(response)
@@ -225,7 +238,8 @@ class ReviewRunTests(StubTestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.run_review(client)
         resumed = self.run_review(client)
-        self.assertEqual((resumed["status"], client.calls), ("interrupted_request_requires_reconciliation", 1))
+        self.assertEqual((resumed["status"], resumed["reserved_requests"], client.calls),
+                         ("interrupted_request_requires_reconciliation", 1, 1))
 
     def test_tampered_receipt_is_neither_reused_nor_requeried(self):
         client = Client()

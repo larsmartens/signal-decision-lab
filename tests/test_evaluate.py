@@ -28,15 +28,23 @@ class CalibrationReportTests(unittest.TestCase):
             with self.subTest(list(probabilities)):
                 self.assertEqual(calibration_report([row(probabilities, "hold")])["accuracy"], 1)
 
+    def test_outcome_at_the_same_instant_in_another_offset_is_accepted(self):
+        result = calibration_report([row(predicted_at="2026-01-01T11:00:00+01:00", observed_at="2026-01-01T10:00:00Z")])
+        self.assertEqual(result["rows"], 1)
+
     def test_invalid_rows_are_rejected(self):
         for name, item in (("non-finite", row({"buy": math.nan, "sell": .1, "hold": .1})),
                            ("boolean", row({"buy": True, "sell": 0, "hold": 0})),
                            ("bad sum", row({"buy": .5, "sell": .1, "hold": .1})),
+                           ("missing classes", row({"buy": 1})),
+                           ("not an object", None),
+                           ("missing fields", {"label": "buy"}),
                            ("unknown label", row(label="long")),
                            ("outcome before prediction", row(observed_at="2026-01-01T09:59:59Z")),
                            ("naive time", row(predicted_at="2026-01-01T10:00:00")),
                            ("non-boolean abstention", row(abstained="false"))):
             with self.subTest(name), self.assertRaises(ValueError):
                 calibration_report([item])
-        with self.assertRaises(ValueError):
-            calibration_report([row()], bins=0)
+        for rows, bins in (([row()], 0), ([row()], 1.5), ([], 10)):
+            with self.subTest(rows=len(rows), bins=bins), self.assertRaises(ValueError):
+                calibration_report(rows, bins=bins)

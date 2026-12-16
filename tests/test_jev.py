@@ -20,7 +20,7 @@ from signal_lab.models import Bar, Evidence, Signal
 NOW = datetime(2026, 11, 13, 10, 0, tzinfo=timezone.utc)
 KEY = "local-test-key"
 SIGNAL = Signal("s1", "source1", "BTCUSDT", "long", "conditional", "close_above", 100, 95, 110, 5, 60,
-                NOW - timedelta(minutes=10), NOW + timedelta(hours=1),
+                NOW, NOW + timedelta(hours=1),
                 (Evidence("seg1", "Buy if the five-minute candle closes above 100; stop 95; target 110."),),
                 reviewed=True)
 BAR = Bar("BTCUSDT", NOW - timedelta(minutes=5), NOW, 99, 102, 98, 101, 500)
@@ -85,6 +85,13 @@ class JevClientTests(StubTestCase):
             "probabilities do not sum to one": json.dumps(choice(probabilities={"buy": .8, "sell": .2, "hold": .2})).encode(),
             "selected label is not the most likely": json.dumps(choice(probabilities={"buy": .1, "sell": .8, "hold": .1})).encode(),
             "boolean probability": json.dumps(choice(probabilities={"buy": True, "sell": 0, "hold": 0})).encode(),
+            "probability outside zero to one": json.dumps(choice(probabilities={"buy": 1.1, "sell": -.1, "hold": 0})).encode(),
+            "extra label": json.dumps(choice(probabilities={"buy": .8, "sell": .1, "hold": .1, "other": 0})).encode(),
+            "answer not an object": json.dumps({**choice(), "answers": {"direction": []}}).encode(),
+            "not a Choice answer": json.dumps(choice(type="noul")).encode(),
+            "boolean token count": json.dumps({**choice(), "usage": {"input_tokens": True, "output_tokens": 0}}).encode(),
+            "negative token count": json.dumps({**choice(), "usage": {"input_tokens": 1, "output_tokens": -1}}).encode(),
+            "not an object": b"[]",
             "non-finite number": valid.replace(b'"confidence": 0.7', b'"confidence": NaN'),
             "duplicate key": valid.replace(b'"choice": "buy"', b'"choice": "sell", "choice": "buy"'),
             "missing usage": json.dumps({**choice(), "usage": None}).encode(),
@@ -119,8 +126,10 @@ class JevClientTests(StubTestCase):
 
     def test_configuration_that_could_leak_credentials_is_rejected(self):
         for kwargs in ({"base_url": "http://api.typesafe.ai"}, {"base_url": "https://user:pw@api.typesafe.ai"},
-                       {"base_url": "https://api.typesafe.ai?key=secret"}, {"api_key": "key\nheader"},
-                       {"model": "jev-latest"}):
+                       {"base_url": "https://api.typesafe.ai?key=secret"}, {"base_url": "https://api.typesafe.ai#f"},
+                       {"base_url": "ftp://api.typesafe.ai"}, {"base_url": "https://api.typesafe.ai\n"},
+                       {"base_url": "https://api.typesafe.ai:invalid"}, {"api_key": "key\nheader"}, {"api_key": ""},
+                       {"model": "jev-latest"}, {"timeout": 0}):
             with self.subTest(kwargs), self.assertRaises(ValueError):
                 JevClient(**kwargs)
 

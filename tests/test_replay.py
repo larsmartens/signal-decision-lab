@@ -122,9 +122,20 @@ class OrderGuardTests(unittest.TestCase):
     def test_reward_risk_is_rechecked_at_the_fill_price(self):
         self.assert_cancelled(run_replay([SIGNAL], [bar(), bar(1, 125, 130, 120, 126)], FREE),
                               "fill_reward_risk_too_low")
+        # A fill at 110 gives reward 30 against risk 20, exactly the 1.5 minimum, which is allowed.
+        self.assertEqual(run_replay([SIGNAL], [bar(), bar(1, 110, 111, 109, 110)], FREE)["summary"]["entries"], 1)
 
     def test_missing_next_bar_cancels_instead_of_chasing(self):
         self.assert_cancelled(run_replay([SIGNAL], [bar(), bar(3)], FREE), "noncontiguous_next_bar")
+
+    def test_order_still_pending_at_end_of_data_is_reported_unfilled(self):
+        result = run_replay([SIGNAL], [bar()], FREE)
+        self.assertEqual(result["summary"]["entries"], 0)
+        self.assertEqual((result["events"][-1]["type"], result["events"][-1]["reasons"]), ("order_unfilled", ["end_of_data"]))
+
+    def test_no_second_entry_while_a_position_is_open(self):
+        result = run_replay([SIGNAL, signal(id="s2")], [bar(), bar(1), bar(2)], FREE)
+        self.assertEqual(result["summary"]["entries"], 1)
 
     def test_opposing_signals_on_the_same_bar_both_abstain(self):
         short = signal(id="s2", side="short", trigger="close_below", level=110, stop=150, target=20)
@@ -132,9 +143,27 @@ class OrderGuardTests(unittest.TestCase):
         self.assertEqual((result["summary"]["entries"], result["summary"]["rejected_signals"]), (0, 2))
 
     def test_inputs_that_could_duplicate_or_reorder_trades_fail_loud(self):
-        for signals, bars in (([SIGNAL, SIGNAL], [bar()]), ([SIGNAL], [bar(1), bar(0)])):
-            with self.subTest(len(signals)), self.assertRaises(ValueError):
+        for name, signals, bars in (("duplicate id", [SIGNAL, SIGNAL], [bar()]),
+                                    ("unsorted bars", [SIGNAL], [bar(1), bar(0)]),
+                                    ("two assets", [SIGNAL], [bar(), replace(bar(1), asset="ETHUSDT")])):
+            with self.subTest(name), self.assertRaises(ValueError):
                 run_replay(signals, bars)
+
+
+class EventLogTests(unittest.TestCase):
+    def test_future_signal_leaves_no_trace_and_is_not_judged(self):
+        result = run_replay([signal(available_at=T0 + timedelta(hours=4))], [bar(), bar(1)],
+                            judge=lambda *_: self.fail("future signal reached the judge"))
+        self.assertEqual(result["events"], [])
+
+    def test_rejected_signal_is_logged_with_its_reasons_and_not_judged(self):
+        result = run_replay([signal(stop=None)], [bar(), bar(1)], judge=lambda *_: self.fail("judged"))
+        self.assertEqual(result["events"][0]["type"], "signal_rejected")
+        self.assertIn("stop_missing", result["events"][0]["reasons"])
+
+    def test_waiting_signal_is_logged_once_per_reason(self):
+        result = run_replay([signal(level=110)], [bar(), bar(1)], FREE)
+        self.assertEqual([(e["type"], e["reasons"]) for e in result["events"]], [("signal_waiting", ["trigger_not_met"])])
 
 
 class DrawdownTests(unittest.TestCase):
@@ -180,7 +209,7 @@ class ModelJudgeTests(unittest.TestCase):
 
         result = run_replay([SIGNAL], [bar(), bar(1, 102, 141, 101, 140)], judge=judge)
         self.assertEqual(seen, [T0 + timedelta(hours=1)])
-        self.assertEqual(result["summary"]["entries"], 1)
+        self.assertEqual((result["summary"]["entries"], result["summary"]["model_calls"]), (1, 1))
 
     def test_anything_but_a_valid_confident_agreeing_answer_vetoes_the_entry(self):
         answers = {
@@ -189,6 +218,8 @@ class ModelJudgeTests(unittest.TestCase):
             "hold": judgment("hold"),
             "low confidence": judgment(confidence=.5, probabilities={"buy": .5, "sell": .3, "hold": .2}),
             "confidence differs from probability": judgment(confidence=.8),
+            "probabilities do not sum to one": judgment(probabilities={"buy": .99, "sell": .5, "hold": .5}),
+            "non-boolean calibration flag": judgment(calibrated="true"),
             "non-finite probability": judgment(probabilities={"buy": float("nan"), "sell": 0, "hold": 0}),
             "unpinned Jev model": jev_judgment(model="jev-latest"),
             "provider score cannot lift the gate": jev_judgment(confidence=.75, provider_confidence=.99,
@@ -222,12 +253,13 @@ class ModelJudgeTests(unittest.TestCase):
         event = next(e for e in result["events"] if e["type"] == "model_judgment")
         self.assertEqual(result["summary"]["entries"], 0)
         self.assertEqual((event["error_code"], event["model_decision"]["value"]), ("opposite_direction", "sell"))
+        self.assertEqual(event["probability_source"], "fail_closed_policy")
         self.assertNotIn("secret-provider-diagnostics", json.dumps(result))
 
     def test_policy_hold_drops_malformed_model_evidence_and_stays_finite_json(self):
-        for original in (jev_judgment(provider_confidence=float("nan")),
-                         jev_judgment(probabilities={"buy": 10**400, "sell": 0, "hold": 0})):
-            with self.subTest(original["provider_confidence"]):
+        for name, original in (("missing", None), ("non-finite score", jev_judgment(provider_confidence=float("nan"))),
+                               ("huge probability", jev_judgment(probabilities={"buy": 10**400, "sell": 0, "hold": 0}))):
+            with self.subTest(name):
                 result = judged(policy_hold("opposite_direction", original))
                 self.assertNotIn("model_decision", result["events"][0])
                 json.dumps(result, allow_nan=False)

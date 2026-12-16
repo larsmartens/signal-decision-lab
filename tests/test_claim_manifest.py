@@ -74,6 +74,7 @@ class ClaimManifestTests(unittest.TestCase):
 
     def test_tampered_references_and_unpinned_sources_are_rejected(self):
         for name, mutation in (("hash", {"quote_sha256": "0" * 64}), ("offset", {"end_char": 9999}),
+                               ("segment time", {"start_seconds": 11}),
                                ("inline caption text", {"quote": "unwanted caption text"})):
             altered = deepcopy(self.public)
             altered["claims"][0]["ticker"]["evidence"][0].update(mutation)
@@ -83,12 +84,20 @@ class ClaimManifestTests(unittest.TestCase):
         altered["claims"][0]["source_id"] = "different"
         with self.assertRaises(ValueError):
             load_manifest(self.save(altered), TRANSCRIPTS)
-
-    def test_ungrounded_private_annotation_cannot_be_exported(self):
-        private = private_bundle()
-        private["claims"][0]["ticker"]["evidence"][0]["quote"] = "not present in the transcript"
+        duplicate = json.dumps(self.public).replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1', 1)
+        (self.root / "duplicate.json").write_text(duplicate, encoding="utf-8")
         with self.assertRaises(ValueError):
-            export_manifest(private, TRANSCRIPTS)
+            load_manifest(self.root / "duplicate.json", TRANSCRIPTS)
+
+    def test_annotation_without_its_source_or_outside_its_context_cannot_be_exported(self):
+        with self.assertRaises(ValueError):
+            export_manifest(private_bundle(), {})
+        for name, evidence in (("quote not in the caption", {"segment_id": "s2", "quote": "not present in the transcript"}),
+                               ("quote outside the selected context", {"segment_id": "s1", "quote": "Bitcoin's volatility"})):
+            private = private_bundle()
+            private["claims"][0]["ticker"]["evidence"][0] = evidence
+            with self.subTest(name), self.assertRaises(ValueError):
+                export_manifest(private, TRANSCRIPTS)
 
     def test_source_id_cannot_escape_the_transcript_directory(self):
         altered = deepcopy(self.public)
