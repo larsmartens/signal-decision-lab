@@ -1,33 +1,27 @@
-name: Offline behavior and type checks
+name: Offline checks
+# The required check `gate` already runs the tests on the runner's current Python for
+# every pull request and every push to main. This workflow adds only what gate does not
+# cover: the minimum supported Python, lint, types and the committed annotation example.
 on:
-  push:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   offline:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ['3.11', '3.13']
+    env:
+      UV_PYTHON: '3.11'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Install development tools
-        run: python -m pip install -e '.[dev]'
-      - name: Behavioral tests (no network or model)
-        run: python -W error::ResourceWarning -m unittest discover -s tests -v
+      - uses: astral-sh/setup-uv@v6
+      - name: Tests on the minimum Python (no network or model)
+        run: uv run --extra dev python -W error::ResourceWarning -m unittest discover -s tests
       - name: Lint and type checks
         run: |
-          python -m ruff check signal_lab tests scripts
-          python -m mypy signal_lab
-      - name: Reproduce the synthetic demonstration
-        run: python -m signal_lab demo --out artifacts/demo --format json
+          uv run --extra dev ruff check signal_lab tests scripts
+          uv run --extra dev mypy signal_lab
       - name: Validate the semantic annotation example
-        run: python scripts/check_semantic_claims.py --claims examples/semantic-claims.json --transcripts examples/semantic-transcripts
-      - uses: actions/upload-artifact@v4
-        with:
-          name: synthetic-demo-python-${{ matrix.python }}
-          path: artifacts/demo/
+        run: uv run python scripts/check_semantic_claims.py --claims examples/semantic-claims.json --transcripts examples/semantic-transcripts

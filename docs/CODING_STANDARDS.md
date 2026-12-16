@@ -10,6 +10,11 @@
 - No secret values in logs, fixtures, HTTP error messages or committed files. No redirects with credentials.
 - Every new failure mode that could produce a false entry needs a behavioral regression test.
   Pure presentation changes need manual verification, not redundant implementation-mirroring tests.
+- Tests call the public interface (CLI, client, replay, loader) and assert outcomes, not private
+  helpers or error wording. One representative case per guard; add a case only when a bug would
+  slip past the existing ones. Tests for `signal_lab/<module>.py` live in `tests/test_<module>.py`
+  (shared types and the report through their callers), so a targeted run is
+  `python -m unittest discover -s tests -p 'test_<module>.py'`.
 - Paper decisions use completed bars; fills occur at the next eligible open. Document uncertain
   intrabar ordering, gap assumptions, liquidity omissions and fee/slippage choices.
 - Results must distinguish synthetic scenarios, HTTP stubs, true model inference and genuine
