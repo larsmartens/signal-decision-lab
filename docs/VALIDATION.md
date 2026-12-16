@@ -6,10 +6,13 @@ Software correctness, source interpretation and trading performance need differe
 
 ## What was checked
 
-The [test receipt](validation/offline-tests.json) records the actual commands and results
-on the revised source. [GitHub Actions](https://github.com/larsmartens/signal-decision-lab/actions)
-runs the suite, lint, types and offline examples on Python 3.11 and 3.13. Check the run
-attached to the commit being assessed.
+The [test receipt](validation/offline-tests.json) records the commands and results observed
+on 14 November 2026 at the revision it names, including that day's 210-test suite; it is
+not updated for later revisions. On every pull request
+[GitHub Actions](https://github.com/larsmartens/signal-decision-lab/actions) runs the
+required `gate` check (the test suite on the runner's current Python) and the offline
+workflow (the suite on Python 3.11, lint, types and the semantic annotation example).
+Check the runs attached to the commit being assessed.
 
 | Check | Evidence | Limit |
 |---|---|---|
