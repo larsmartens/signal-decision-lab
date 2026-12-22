@@ -1,7 +1,7 @@
 name: Offline checks
 # The required check `gate` already runs the tests on the runner's current Python for
 # every pull request and every push to main. This workflow adds only what gate does not
-# cover: the minimum supported Python, lint, types and the committed annotation example.
+# cover: the minimum supported Python, lint and the committed annotation example.
 on:
   pull_request:
 permissions:
@@ -19,9 +19,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Tests on the minimum Python (no network or model)
         run: uv run --extra dev python -W error::ResourceWarning -m unittest discover -s tests
-      - name: Lint and type checks
-        run: |
-          uv run --extra dev ruff check signal_lab tests scripts
-          uv run --extra dev mypy signal_lab
+      - name: Lint
+        # Types: ty in the required check gate and before the push (.pre-commit-config.yaml), over the whole tree.
+        run: uv run --extra dev ruff check signal_lab tests scripts
       - name: Validate the semantic annotation example
         run: uv run python scripts/check_semantic_claims.py --claims examples/semantic-claims.json --transcripts examples/semantic-transcripts
