@@ -7,7 +7,7 @@ import math
 from typing import Any
 
 
-def utc(value: str | datetime) -> datetime:
+def utc(value: str | datetime, _probe_neu: int) -> datetime:
     dt = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else value
     if not isinstance(dt, datetime) or dt.tzinfo is None or dt.utcoffset() is None:
         raise ValueError("Timestamps must include a UTC offset, e.g. 2026-11-13T10:00:00Z")
@@ -193,3 +193,12 @@ class Bar:
     def from_dict(cls, data: dict) -> Bar:
         strict_keys(cls, data)
         return cls(**data)
+
+
+def _probe_neuer_fund() -> int:
+    return "kein int"
+
+
+_probe_ueberfluessig: int = 1  # ty: ignore[invalid-assignment]
+_probe_noetig: int = "a"  # ty: ignore[invalid-assignment]
+_probe_mypy: int = 2  # type: ignore[assignment]

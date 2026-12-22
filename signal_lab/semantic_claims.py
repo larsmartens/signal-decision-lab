@@ -1,3 +1,6 @@
+# Probe: verschobener Altcode
+#
+#
 """Evidence-backed interpretations of a trading discussion and bounded model review.
 
 Claims are written after reading a passage in context. This module does not find
