@@ -12,7 +12,7 @@ dependencies = []
 [project.optional-dependencies]
 youtube = ["youtube-transcript-api>=1.2.5,<2"]
 asr = ["faster-whisper>=1.2,<2"]
-dev = ["ruff==0.17.8", "mypy==2.5.0"]
+dev = ["ruff==0.17.8"]
 
 [project.scripts]
 signal-lab = "signal_lab.cli:main"
@@ -30,8 +30,13 @@ line-length = 120
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
 
-[tool.mypy]
-python_version = "3.11"
-check_untyped_defs = true
-ignore_missing_imports = true
+# ty in the pre-push hook and the gate (.pre-commit-config.yaml). The findings of 22.12.2026 stay visible in the
+# baseline (preview in ty 1.5.0), which matches a finding by file, rule and column: code moved up or down keeps it,
+# indented, renamed or moved old code shows its findings again. A change fails on a finding the baseline does not hold;
+# fix it or mark it with `# ty: ignore[rule]`. A suppression that suppresses nothing fails as well.
+[tool.ty]
+baseline = ".github/ty-baseline.json"
 
+[tool.ty.rules]
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
